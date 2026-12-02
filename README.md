@@ -14,7 +14,7 @@ js/db.js               IndexedDB wrapper
 js/seed.js             the starting Quad / Engine / Hinge (+ Combined) program
 js/progression.js      double progression, number parsing ("69,5"), HR zones
 js/export.js           "Copy log" and "Copy week" text
-js/timer.js            rest timer, interval timer, beeps
+js/timer.js            rest timer, beeps, bike-interval schedule
 js/util.js             date helpers
 tests/logic.test.js    `npm test` (Node) – progression + export format
 ```

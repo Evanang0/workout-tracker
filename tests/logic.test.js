@@ -4,6 +4,7 @@ import { parseNum, evaluate, suggest, zoneOf, wLabel } from '../js/progression.j
 import { sessionLog, weekText } from '../js/export.js';
 import { seedProgram } from '../js/seed.js';
 import { weekStartOf } from '../js/util.js';
+import { intervalSchedule } from '../js/timer.js';
 
 const P = seedProgram();
 const X = P.exercises;
@@ -75,25 +76,35 @@ test('copy log compares with last time', () => {
   const txt = sessionLog(b, P, [a, b], zones);
   assert.match(txt, /^2026-12-02 Wed – Quad \(60 min\)/);
   assert.match(txt, /Leg curl 55 kg 12\/12\/12 \(last: 51 kg 12\/12\/12\) – note: wrists gave out/);
-  assert.match(txt, /Zone 2 bike 25 min 75 W HR 133 \(Z2\) \(last: 25 min 75 W HR 136 \(Z2\)\)/);
+  assert.match(txt, /Zone 2 bike 25 min 75 W HR 133 \(Z2\)\n/); // old-format entry; no "last:" for bike
   assert.match(txt, /Leg extension: skipped/);
   assert.match(txt, /Next time: Leg curl ↑ 60 kg/);
 });
 
-test('week summary counts hard sets and bike HR trend', () => {
-  const a = ses('a', '2026-11-25', 'quad', [{ ex: 'z2bike', label: '5', done: true, bike: { min: 25, watts: 74, hr: 136 } }]);
+test('week summary counts hard sets and lists bike blocks', () => {
+  const a = ses('a', '2026-11-25', 'quad', [{ ex: 'z2bike', label: '7', done: true, bike: { min: 25, watts: 75 } }]);
   const b = ses('b', '2026-11-30', 'quad', [
     { ex: 'legpress', label: '1', ...sets(92, 10, 10, 10) },
-    { ex: 'z2bike', label: '5', done: true, bike: { min: 25, watts: 75, hr: 133 } },
+    { ex: 'z2bike', label: '7', done: true, bike: { min: 25, watts: 75 } },
   ]);
   const c = ses('c', '2026-12-02', 'engine', [
-    { ex: 'intervals', label: '1', done: true, hrRec: 128, intervals: [{ w: 115, hr: 160 }, { w: 115, hr: 164 }, { w: 115, hr: 166 }, { w: 115, hr: 168 }] },
-    { ex: 'latpd', label: '3', ...sets(64, 12, 11) },
+    { ex: 'intervals', label: '1', done: true, reached: 8 },
+    { ex: 'latpd', label: '4', ...sets(64, 12, 11) },
   ]);
   const txt = weekText(P, [a, b, c], weekStartOf('2026-12-02'), zones);
   assert.match(txt, /^Week 2026-11-30 to 2026-12-06: 2 sessions \(Mon Quad, Wed Engine\)/);
   assert.match(txt, /Hard sets: quads 3, glutes 3, back 2/);
   assert.match(txt, /Top of range: Leg press 92 kg 10\/10\/10/);
-  assert.match(txt, /Steady bike avg HR @75 W: 11-25 136, 11-30 133/);
-  assert.match(txt, /Intervals @115 W avg end HR\/1-min HR: 12-02 165\/128/);
+  assert.match(txt, /Bike: Mon Zone 2 bike 25 min 75 W; Wed Bike intervals 4×4 min @ 115 W/);
+  assert.doesNotMatch(txt, /11-25/);
+});
+
+test('interval schedule has clock minutes', () => {
+  const ph = intervalSchedule(X.intervals);
+  assert.deepEqual(ph.map((p) => p.to), [10, 14, 17, 21, 24, 28, 31, 35, 40]);
+  assert.deepEqual(ph.map((p) => p.kind).filter((k) => k === 'work').length, 4);
+});
+
+test('seed has no superset labels', () => {
+  for (const w of P.workouts) assert.deepEqual(w.items.map((i) => i.label), w.items.map((_, k) => String(k + 1)));
 });

@@ -1,6 +1,6 @@
 // Offline cache. Bump VERSION every time you deploy changed files,
 // otherwise the phone keeps serving the old copy.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const ASSETS = [
   './',
   './index.html',

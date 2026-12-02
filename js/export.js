@@ -1,6 +1,6 @@
 // Plain-text summaries for pasting into a chat with the AI coach.
 import { doneSets, evaluate, lastEntry, fmtNum, wLabel, zoneOf } from './progression.js';
-import { addDays, dow, md, sortKey } from './util.js';
+import { addDays, dow, sortKey } from './util.js';
 
 export function setsText(ex, e) {
   const sets = doneSets(e);
@@ -23,7 +23,9 @@ export function entryText(ex, e, zones) {
     return t;
   }
   if (ex.kind === 'intervals') {
-    const iv = e.intervals || [];
+    if (!e.intervals) return `${ex.count}×${fmtNum(ex.work)} min @ ${ex.workWatts} W`;
+    // sessions logged by v1.0 also recorded per-interval HR
+    const iv = e.intervals;
     const ws = iv.map((x) => fmtNum(x.w));
     const w = ws.every((x) => x === ws[0]) ? ws[0] : ws.join('/');
     let t = `${iv.length}×${fmtNum(ex.work)} min @ ${w} W, end HR ${iv.map((x) => (x.hr ? fmtNum(x.hr) : '–')).join('/')}`;
@@ -45,7 +47,8 @@ export function sessionLog(ses, prog, sessions, zones) {
     if (!ex) continue;
     const cur = entryText(ex, e, zones);
     let line = cur ? `${ex.name} ${cur}` : `${ex.name}: skipped`;
-    if (cur) {
+    // bike blocks: the plan is the log (HR/watts come from the Apple Watch report), so no "last:" comparison
+    if (cur && ex.kind === 'strength') {
       const prev = lastEntry(sessions, ex, e.ex, key);
       const p = prev && entryText(ex, prev.entry, zones);
       line += p ? ` (last: ${p})` : ' (first time)';
@@ -62,7 +65,6 @@ export function sessionLog(ses, prog, sessions, zones) {
   return L.join('\n');
 }
 
-const round5 = (w) => Math.round(w / 5) * 5;
 
 export function weekText(prog, sessions, start, zones) {
   const end = addDays(start, 6);
@@ -78,12 +80,16 @@ export function weekText(prog, sessions, start, zones) {
   const top = [];
   const below = [];
   const notes = [];
+  const bike = [];
   for (const s of wk) {
     for (const e of s.entries) {
       const ex = prog.exercises[e.ex];
       if (!ex) continue;
       if (e.note?.trim()) notes.push(`${dow(s.date)} ${ex.name}: ${e.note.trim()}`);
-      if (ex.kind !== 'strength') continue;
+      if (ex.kind !== 'strength') {
+        if (e.done) bike.push(`${dow(s.date)} ${ex.name} ${entryText(ex, e, zones)}`);
+        continue;
+      }
       const ds = doneSets(e);
       if (!ds.length) continue;
       for (const m of ex.muscles || []) cnt[m] = (cnt[m] || 0) + ds.length;
@@ -96,30 +102,7 @@ export function weekText(prog, sessions, start, zones) {
   L.push(`Hard sets: ${hs.join(', ') || 'none'}`);
   L.push(`Top of range: ${top.join('; ') || 'none'}`);
   if (below.length) L.push(`Below range: ${below.join('; ')}`);
-
-  // HR at a given wattage over time (all history up to the end of this week, last 8 points).
-  const bike = {};
-  const iv = {};
-  for (const s of done) {
-    if (s.date > end) continue;
-    for (const e of s.entries) {
-      const ex = prog.exercises[e.ex];
-      if (!ex || !e.done) continue;
-      if (ex.kind === 'bike' && e.bike?.hr && e.bike?.watts) {
-        (bike[round5(e.bike.watts)] ||= []).push(`${md(s.date)} ${fmtNum(e.bike.hr)}`);
-      }
-      if (ex.kind === 'intervals') {
-        const hrs = (e.intervals || []).map((x) => x.hr).filter(Boolean);
-        const w = e.intervals?.[0]?.w;
-        if (hrs.length && w) {
-          const avg = Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length);
-          (iv[round5(w)] ||= []).push(`${md(s.date)} ${avg}${e.hrRec ? `/${fmtNum(e.hrRec)}` : ''}`);
-        }
-      }
-    }
-  }
-  for (const [w, pts] of Object.entries(bike)) L.push(`Steady bike avg HR @${w} W: ${pts.slice(-8).join(', ')}`);
-  for (const [w, pts] of Object.entries(iv)) L.push(`Intervals @${w} W avg end HR/1-min HR: ${pts.slice(-8).join(', ')}`);
+  L.push(`Bike: ${bike.join('; ') || 'none'} (HR data: see Apple Watch reports)`);
   if (notes.length) L.push(`Notes: ${notes.join('; ')}`);
   return L.join('\n');
 }

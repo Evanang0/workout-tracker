@@ -3,15 +3,15 @@ import { seedProgram, seedSettings } from './seed.js';
 import { suggest, lastEntry, hasData, parseNum, fmtNum, wLabel, zoneOf, r2 } from './progression.js';
 import { sessionLog, weekText, setsText, entryText } from './export.js';
 import { esc, today, addDays, weekStartOf, daysBetween, dow, md, sortKey, mmss } from './util.js';
-import { rest, PhaseTimer, buildPhases, unlockAudio } from './timer.js';
+import { rest, intervalSchedule, unlockAudio } from './timer.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
+const WEIGHT_STEP = 0.5; // kg per tap on − / + (progression still uses each exercise's increment)
 const S = { program: null, settings: null, sessions: [], cur: null };
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $('#view');
 const nav = $('#nav');
 const restbar = $('#restbar');
-const itEl = $('#itimer');
 const ACT = {}; // click handlers by data-act
 
 const exById = (id) => S.program.exercises[id];
@@ -41,6 +41,20 @@ function flush() {
   }
 }
 
+/** Upgrades a program saved by an older version. Returns true if it changed. */
+function migrateProgram(p) {
+  let changed = false;
+  if (!p.schema || p.schema < 2) {
+    // v1.1: supersets removed – renumber "2a/2b" labels to plain 1..n
+    for (const w of p.workouts) {
+      if (w.items.some((it) => /[a-z]$/i.test(it.label))) w.items.forEach((it, k) => (it.label = String(k + 1)));
+    }
+    p.schema = 2;
+    changed = true;
+  }
+  return changed;
+}
+
 // ---------- boot ----------
 async function boot() {
   let program = await db.kvGet('program');
@@ -48,6 +62,7 @@ async function boot() {
     program = seedProgram();
     await db.kvSet('program', program);
   }
+  if (migrateProgram(program)) await db.kvSet('program', program);
   S.program = program;
   S.settings = { ...seedSettings(), ...((await db.kvGet('settings')) || {}) };
   S.sessions = await db.allSessions();
@@ -145,7 +160,8 @@ function home() {
   view.innerHTML = `
     <header class="top"><h1>Workouts</h1><span class="muted">${dow(today())} ${today()}</span></header>
     ${backupBanner()}
-    ${active ? `<section class="card hi"><div class="muted small">In progress</div><h2>${esc(sesName(active))} · ${active.date}</h2>
+    ${active ? `<section class="card hi"><div class="card-h"><div class="sp"><div class="muted small">In progress</div><h2>${esc(sesName(active))} · ${active.date}</h2></div>
+      <button class="xbtn" data-act="discardactive" data-id="${active.id}" aria-label="Discard workout">✕</button></div>
       <button class="primary big" data-act="open" data-id="${active.id}">Resume workout</button></section>` : ''}
     ${nx.id ? `<section class="card">
       <div class="muted small">Next up</div><h2 class="next">${esc(wkById(nx.id).name)}</h2>
@@ -162,9 +178,9 @@ function home() {
 
 function newEntry(item, ex, key) {
   const base = { ex: item.ex, label: item.label, note: '' };
-  if (ex.kind === 'bike') return { ...base, done: false, bike: { min: item.minutes ?? ex.minutes, watts: ex.watts, hr: null } };
-  if (ex.kind === 'intervals')
-    return { ...base, done: false, intervals: Array.from({ length: ex.count }, () => ({ w: ex.workWatts, hr: null })), hrRec: null };
+  // Bike blocks record only the plan + done; the Apple Watch report covers HR/watts.
+  if (ex.kind === 'bike') return { ...base, done: false, bike: { min: item.minutes ?? ex.minutes, watts: ex.watts } };
+  if (ex.kind === 'intervals') return { ...base, done: false, reached: -1 };
   const sg = suggest(ex, S.sessions, item.ex, key);
   const lastSets = sg.last ? sg.last.entry.sets.filter((s) => s.done) : [];
   const sets = Array.from({ length: ex.sets }, (_, i) => ({
@@ -196,20 +212,17 @@ ACT.start = async (el) => {
   go(`#/log/${ses.id}`);
 };
 ACT.open = (el) => go(`#/log/${el.dataset.id}`);
+ACT.discardactive = async (el) => {
+  const s = S.sessions.find((x) => x.id === el.dataset.id);
+  if (!s || !confirm(`Discard the ${sesName(s)} workout in progress? Anything logged in it is lost.`)) return;
+  await db.deleteSession(s.id);
+  S.sessions = S.sessions.filter((x) => x !== s);
+  rest.stop();
+  home();
+};
 ACT.go = (el) => go(el.dataset.h);
 
 // ---------- logging ----------
-function groupIdx(entries) {
-  const groups = [];
-  entries.forEach((e, i) => {
-    const g = (e.label.match(/^\d+/) || [e.label])[0];
-    const prev = groups[groups.length - 1];
-    if (prev && prev.g === g && /[a-z]$/i.test(e.label)) prev.items.push(i);
-    else groups.push({ g, items: [i] });
-  });
-  return groups;
-}
-
 function logView(id) {
   const ses = S.sessions.find((s) => s.id === id);
   if (!ses) return go('#/');
@@ -222,11 +235,7 @@ function logView(id) {
       <h1>${esc(sesName(ses))}</h1>
       <input type="date" data-f="date" value="${ses.date}" aria-label="Date">
     </header>
-    ${groupIdx(ses.entries)
-      .map(({ items }) => `<section class="group ${items.length > 1 ? 'superset' : ''}">
-        ${items.length > 1 ? '<div class="ss-tag">Superset – alternate</div>' : ''}
-        ${items.map((i) => cardHTML(ses, i)).join('')}</section>`)
-      .join('')}
+    ${ses.entries.map((_, i) => cardHTML(ses, i)).join('')}
     <button class="primary big" data-act="finish">${editing ? 'Save changes' : 'Finish workout'}</button>
     <button class="danger wide" data-act="discard">${editing ? 'Delete session' : 'Discard workout'}</button>`;
 }
@@ -263,38 +272,53 @@ function cardHTML(ses, i) {
       ${noteHTML(e)}</article>`;
   }
 
-  const last = lastEntry(S.sessions, ex, e.ex, key);
-  const lastTxt = last ? `Last ${dow(last.session.date)} ${md(last.session.date)}: ${entryText(ex, last.entry, zones)}` : 'No history yet';
   const doneBtn = `<button class="check wide ${e.done ? 'on' : ''}" data-act="edone">${e.done ? '✓ Done' : 'Mark done'}</button>`;
 
   if (ex.kind === 'bike') {
-    const b = e.bike;
+    const z = ex.zone ?? 2;
     return `<article class="card ex" data-i="${i}">${head}
-      <div class="meta"><span>${fmtNum(b.min)} min @ ${fmtNum(ex.watts)} W</span><span>Z2 ${zones[0] + 1}–${zones[1]} bpm</span></div>
-      <div class="small muted">${esc(lastTxt)}</div>
-      <div class="fields">
-        <label>Minutes<input class="num" data-f="min" inputmode="decimal" value="${fmtNum(b.min)}"></label>
-        <label>Avg W<input class="num" data-f="watts" inputmode="decimal" value="${fmtNum(b.watts)}"></label>
-        <label>Avg HR <span class="zone">${zoneTag(b.hr)}</span><input class="num" data-f="hr" inputmode="numeric" value="${fmtNum(b.hr)}"></label>
+      <div class="targets">
+        <div><b>${fmtNum(e.bike.min)}</b><span>min</span></div>
+        <div><b>${fmtNum(ex.watts)}</b><span>watts</span></div>
+        <div><b>${zoneRange(z)}</b><span>bpm · Z${z}</span></div>
       </div>
       <div class="tools">${doneBtn}<button class="ghost" data-act="note">Note</button></div>
       ${noteHTML(e)}</article>`;
   }
 
-  // intervals
-  return `<article class="card ex" data-i="${i}">${head}
-    <div class="small">${ex.warmup}′ warm-up → ${ex.count}×${ex.work}′ @ <b>${ex.workWatts} W</b>, ${ex.easy}′ easy (${esc(ex.easyWatts)} W) → ${ex.cooldown}′ cool-down</div>
-    <div class="small muted">${esc(lastTxt)}</div>
-    <button class="primary wide" data-act="itimer">▶ Interval timer</button>
-    ${e.intervals.map((x, k) => `<div class="irow"><span class="lbl-s">#${k + 1}</span>
-      <label>Watts<input class="num" data-f="iw" data-k="${k}" inputmode="decimal" value="${fmtNum(x.w)}"></label>
-      <label>End HR<input class="num" data-f="ihr" data-k="${k}" inputmode="numeric" value="${fmtNum(x.hr)}"></label></div>`).join('')}
-    <div class="irow"><span></span><label class="span2">HR 1 min after last interval<input class="num" data-f="hrRec" inputmode="numeric" value="${fmtNum(e.hrRec)}"></label></div>
+  // intervals: tappable timeline with clock minutes
+  return `<article class="card ex" data-i="${i}">${head}${timelineHTML(ex, e)}
     <div class="tools">${doneBtn}<button class="ghost" data-act="note">Note</button></div>
     ${noteHTML(e)}</article>`;
 }
 
-const zoneTag = (hr) => (hr ? `Z${zoneOf(hr, S.settings.zones)}` : '');
+/** "129–145" for a zone number, using the zone limits from Settings. */
+function zoneRange(z) {
+  const b = S.settings.zones;
+  if (z <= 1) return `≤${b[0]}`;
+  if (z >= 5) return `≥${b[3] + 1}`;
+  return `${b[z - 2] + 1}–${b[z - 1]}`;
+}
+
+function timelineHTML(ex, e) {
+  const ph = intervalSchedule(ex);
+  const total = ph.length ? ph[ph.length - 1].to : 0;
+  const reached = e.reached ?? -1;
+  const doneMin = reached >= 0 ? ph[Math.min(reached, ph.length - 1)].to : 0;
+  const wz = ex.workZone ?? 4;
+  const easyHR = `≤${S.settings.zones[1]}`;
+  const next = ph[reached + 1];
+  return `<div class="meta"><span>${ex.count}×${fmtNum(ex.work)} min @ ${ex.workWatts} W · ${total} min</span><span>${doneMin}/${total}′</span></div>
+    <div class="pbar"><div style="width:${total ? (doneMin / total) * 100 : 0}%"></div></div>
+    <div class="small muted tl-hint">${next ? `Tap a row when you reach its end minute. Now: ${esc(next.name)} until minute ${next.to}` : 'All phases done'}</div>
+    <div class="tl">${ph
+      .map((p, k) => `<button class="tl-row ${p.kind} ${k <= reached ? 'hit' : ''} ${k === reached + 1 ? 'now' : ''}" data-act="phase" data-k="${k}">
+        <span class="tl-to">→ ${p.to}′</span>
+        <span class="tl-name">${esc(p.name)}<small>${p.from}–${p.to} min</small></span>
+        <span class="tl-tgt">${esc(p.watts)}<small>${p.kind === 'work' ? `${zoneRange(wz)} bpm` : `${easyHR} bpm`}</small></span>
+      </button>`)
+      .join('')}</div>`;
+}
 
 function setRow(s, k) {
   return `<div class="set ${s.done ? 'done' : ''}" data-s="${k}">
@@ -330,8 +354,7 @@ function setWeight(c, val) {
 }
 function stepW(el, d) {
   const c = ctx(el);
-  const step = c.ex.inc || 1;
-  setWeight(c, Math.max(0, r2((c.s.w ?? c.ex.start ?? 0) + d * step)));
+  setWeight(c, Math.max(0, r2((c.s.w ?? c.ex.start ?? 0) + d * WEIGHT_STEP)));
   c.row.querySelector('[data-f=w]').value = fmtNum(c.s.w);
   saveCur();
 }
@@ -409,7 +432,6 @@ function onInput(ev) {
   const t = ev.target;
   const f = t.dataset.f;
   if (!f || !S.cur || routeName() !== 'log') return;
-  if (t.closest('#itimer')) return itInput(t);
   if (f === 'date') {
     if (t.value) S.cur.date = t.value;
     return saveCur();
@@ -425,19 +447,6 @@ function onInput(ev) {
       break;
     case 'note':
       c.e.note = t.value;
-      break;
-    case 'min':
-    case 'watts':
-    case 'hr':
-      c.e.bike[f] = n;
-      if (f === 'hr') c.card.querySelector('.zone').textContent = zoneTag(n);
-      break;
-    case 'iw':
-    case 'ihr':
-      c.e.intervals[+t.dataset.k][f === 'iw' ? 'w' : 'hr'] = n;
-      break;
-    case 'hrRec':
-      c.e.hrRec = n;
       break;
   }
   saveCur();
@@ -483,67 +492,17 @@ function renderRest(left) {
 ACT.rest = (el) => rest.start(+el.dataset.s);
 ACT.reststop = () => rest.stop();
 
-// ---------- interval timer overlay ----------
-let IT = null;
-ACT.itimer = (el) => {
+// ---------- interval timeline ----------
+// Tapping a row marks everything up to it as reached; tapping the last reached row again un-marks it.
+ACT.phase = (el) => {
   const c = ctx(el);
-  rest.stop();
-  IT = new PhaseTimer(buildPhases(c.ex), {
-    phase: renderITPhase,
-    tick: renderITTick,
-    done: () => {
-      c.e.done = true;
-      saveCur();
-    },
-  });
-  IT.i = c.i;
-  itEl.hidden = false;
-  IT.start();
-};
-function renderITPhase(st) {
-  const e = S.cur.entries[IT.i];
-  const p = st.phase;
-  let input = '';
-  if (p.after) {
-    const x = e.intervals[p.after - 1];
-    input = `<label>Interval ${p.after} end HR<input class="num" data-f="ihr" data-k="${p.after - 1}" inputmode="numeric" value="${fmtNum(x.hr)}"></label>`;
-  } else if (p.recInput) {
-    input = `<label>HR 1 min after last interval<input class="num" data-f="hrRec" inputmode="numeric" value="${fmtNum(e.hrRec)}"></label>`;
-  }
-  itEl.className = `overlay ${p.kind}`;
-  itEl.innerHTML = `
-    <div class="ph-name">${esc(p.name)}</div>
-    <div class="ph-watts">${esc(p.watts)}</div>
-    <div class="ph-time" id="it-t">${mmss(st.left)}</div>
-    <div class="ph-next" id="it-n"></div>
-    <div class="ph-input">${input}</div>
-    <div class="ph-btns">
-      ${st.finished ? '' : '<button data-act="itpause" id="it-pause">Pause</button><button data-act="itskip">Skip ›</button>'}
-      <button data-act="itclose" class="${st.finished ? 'primary' : ''}">${st.finished ? 'Done' : 'Close'}</button>
-    </div>`;
-  renderITTick(st);
-}
-function renderITTick(st) {
-  $('#it-t').textContent = st.finished ? '✓' : mmss(st.left);
-  $('#it-n').textContent = st.finished ? 'Workout block finished' : `${st.next ? `Next: ${st.next.name} ${mmss(st.next.sec)}` : 'Last phase'} · ${mmss(st.totalLeft)} left`;
-  const pb = $('#it-pause');
-  if (pb) pb.textContent = st.paused ? 'Resume' : 'Pause';
-}
-function itInput(t) {
-  const e = S.cur.entries[IT.i];
-  const n = parseNum(t.value);
-  if (t.dataset.f === 'ihr') e.intervals[+t.dataset.k].hr = n;
-  if (t.dataset.f === 'hrRec') e.hrRec = n;
+  const k = +el.dataset.k;
+  const reached = c.e.reached ?? -1;
+  c.e.reached = k === reached ? k - 1 : k;
+  const total = intervalSchedule(c.ex).length;
+  c.e.done = c.e.reached >= total - 1;
+  replaceCard(c.i);
   saveCur();
-}
-ACT.itpause = () => IT.togglePause();
-ACT.itskip = () => IT.skip();
-ACT.itclose = () => {
-  if (!IT.finished && !confirm('Stop the interval timer?')) return;
-  IT.stop();
-  itEl.hidden = true;
-  replaceCard(IT.i);
-  IT = null;
 };
 
 // ---------- wake lock ----------
@@ -639,7 +598,7 @@ function programView() {
     .map(([id, ex]) => `<option value="${id}">${esc(ex.name)}</option>`)
     .join('');
   view.innerHTML = `<header class="top"><h1>Program</h1></header>
-    <p class="small muted">Tap an exercise to edit targets and increments. Labels like 2a/2b make a superset.
+    <p class="small muted">Tap an exercise to edit targets and increments.
     The same exercise in several workouts shares one history.</p>
     ${S.program.workouts
       .map((w) => `<section class="card">
@@ -736,11 +695,11 @@ const FIELDS = {
     ['bodyweight', 'Bodyweight exercise (weight = added kg)', 'bool'], ['addedLoad', 'Show weight as added load (+kg)', 'bool'],
     ['optional', 'Optional', 'bool'],
   ],
-  bike: [['name', 'Name', 'text'], ['minutes', 'Default minutes', 'num'], ['watts', 'Target watts', 'num']],
+  bike: [['name', 'Name', 'text'], ['minutes', 'Default minutes', 'num'], ['watts', 'Target watts', 'num'], ['zone', 'Target HR zone (1–5)', 'num']],
   intervals: [
     ['name', 'Name', 'text'], ['warmup', 'Warm-up, min', 'num'], ['count', 'Intervals', 'num'], ['work', 'Interval length, min', 'num'],
-    ['workWatts', 'Interval watts', 'num'], ['easy', 'Easy between, min', 'num'], ['easyWatts', 'Easy watts (text, e.g. 30–40)', 'text'],
-    ['cooldown', 'Cool-down, min (includes the 1-min HR check)', 'num'],
+    ['workWatts', 'Interval watts', 'num'], ['workZone', 'Interval target HR zone (1–5)', 'num'], ['easy', 'Easy between, min', 'num'],
+    ['easyWatts', 'Easy watts (text, e.g. 30–40)', 'text'], ['cooldown', 'Cool-down, min', 'num'],
   ],
 };
 
