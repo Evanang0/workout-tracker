@@ -1,6 +1,9 @@
 // Offline cache. Bump VERSION every time you deploy changed files,
 // otherwise the phone keeps serving the old copy.
-const VERSION = 'v2';
+// Cache names carry this app's prefix: Raven's app lives on the same website and must keep its own cache.
+const PREFIX = 'evan-';
+const VERSION = `${PREFIX}v3`;
+const isMine = (k) => k.startsWith(PREFIX) || /^v\d+$/.test(k); // /^v\d+$/ = names used before the prefix existed
 const ASSETS = [
   './',
   './index.html',
@@ -29,7 +32,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => isMine(k) && k !== VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
