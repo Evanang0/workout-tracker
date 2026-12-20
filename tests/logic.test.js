@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseNum, evaluate, suggest, zoneOf, wLabel } from '../js/progression.js';
 import { sessionLog, weekText } from '../js/export.js';
-import { seedProgram } from '../js/seed.js';
+import { seedProgram, migrateProgram, addExtras } from '../js/seed.js';
 import { weekStartOf } from '../js/util.js';
 import { intervalSchedule } from '../js/timer.js';
 
@@ -107,4 +107,56 @@ test('interval schedule has clock minutes', () => {
 
 test('seed has no superset labels', () => {
   for (const w of P.workouts) assert.deepEqual(w.items.map((i) => i.label), w.items.map((_, k) => String(k + 1)));
+});
+
+const exIds = (p, id) => p.workouts.find((w) => w.id === id).items.map((i) => i.ex);
+
+test('optional extras sit before the closing ride, step-downs are gone', () => {
+  assert.deepEqual(exIds(P, 'quad').slice(-3), ['latraise', 'pushdown', 'z2bike']);
+  assert.deepEqual(exIds(P, 'engine').slice(-3), ['abcrunch', 'bicurl', 'reardelt']);
+  assert.deepEqual(exIds(P, 'hinge'), ['backext', 'sllp', 'incdb', 'calf', 'latraise', 'bicurl', 'pushdown', 'z2bike']);
+});
+
+test('a saved program is upgraded once and keeps edits', () => {
+  // program as saved by v1.2, with edits
+  const old = seedProgram();
+  old.schema = 2;
+  for (const id of ['latraise', 'reardelt', 'bicurl', 'pushdown']) delete old.exercises[id];
+  delete old.exercises.stepdown.archived;
+  for (const w of old.workouts) w.items = w.items.filter((i) => !i.extra);
+  const hinge = old.workouts.find((w) => w.id === 'hinge');
+  hinge.items.splice(3, 0, { ex: 'stepdown', label: '4' });
+  hinge.items.forEach((i, k) => (i.label = String(k + 1)));
+  hinge.items.at(-1).minutes = 22;
+  old.exercises.legpress.inc = 7;
+  assert.equal(migrateProgram(old), true);
+  for (const id of ['quad', 'engine', 'hinge', 'combined']) assert.deepEqual(exIds(old, id), exIds(P, id));
+  for (const w of old.workouts) assert.deepEqual(w.items.map((i) => i.label), w.items.map((_, k) => String(k + 1)));
+  assert.deepEqual([hinge.items.at(-1).minutes, old.exercises.legpress.inc, old.exercises.stepdown.archived], [22, 7, true]);
+  const snap = JSON.stringify(old);
+  assert.equal(migrateProgram(old), false);
+  assert.equal(JSON.stringify(old), snap);
+});
+
+test('custom labels survive adding an extra', () => {
+  const w = { items: [{ ex: 'bench', label: 'A' }, { ex: 'z2bike', label: 'B' }] };
+  addExtras(w, [{ ex: 'bicurl', label: '', extra: true }], P);
+  assert.deepEqual(w.items.map((i) => [i.ex, i.label]), [['bench', 'A'], ['bicurl', '2'], ['z2bike', 'B']]);
+});
+
+test('log: extras appear only when done; old step-downs still show', () => {
+  const undone = { sets: [{ w: null, r: 12, done: false }] };
+  const s = ses('a', '2026-12-03', 'hinge', [
+    { ex: 'stepdown', label: '4', ...sets(0, 8, 8) },
+    { ex: 'calf', label: '5', ...undone },
+    { ex: 'latraise', label: '6', extra: true, ...sets(6, 20, 20) },
+    { ex: 'bicurl', label: '7', extra: true, ...undone },
+  ]);
+  const txt = sessionLog(s, P, [s], zones);
+  assert.match(txt, /Slow step-downs BW 8\/8 per leg/);
+  assert.match(txt, /Calf raise on leg press: skipped/);
+  assert.match(txt, /Optional: Lateral raise 6 kg 20\/20 \(first time\)/);
+  assert.doesNotMatch(txt, /biceps/i);
+  assert.match(txt, /Next time: Lateral raise ↑ 7 kg$/);
+  assert.match(weekText(P, [s], '2026-11-30', zones), /side shoulders 2/);
 });

@@ -46,7 +46,9 @@ export function sessionLog(ses, prog, sessions, zones) {
     const ex = prog.exercises[e.ex];
     if (!ex) continue;
     const cur = entryText(ex, e, zones);
-    let line = cur ? `${ex.name} ${cur}` : `${ex.name}: skipped`;
+    if (e.extra && !cur && !e.note?.trim()) continue; // optional and not done: not worth a line
+    const name = e.extra ? `Optional: ${ex.name}` : ex.name;
+    let line = cur ? `${name} ${cur}` : `${name}: skipped`;
     // bike blocks: the plan is the log (HR/watts come from the Apple Watch report), so no "last:" comparison
     if (cur && ex.kind === 'strength') {
       const prev = lastEntry(sessions, ex, e.ex, key);
@@ -55,7 +57,7 @@ export function sessionLog(ses, prog, sessions, zones) {
     }
     if (e.note?.trim()) line += ` – note: ${e.note.trim()}`;
     L.push(line);
-    if (ex.kind === 'strength' && cur) {
+    if (ex.kind === 'strength' && cur && !ex.archived) {
       const ev = evaluate(ex, e);
       if (ev.decision === 'up') next.push(`${ex.name} ↑ ${wLabel(ex, ev.weight)}`);
       if (ev.decision === 'down') next.push(`${ex.name} ↓ ${wLabel(ex, ev.weight)}`);

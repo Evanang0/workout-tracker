@@ -91,6 +91,12 @@ input[type="date"] { width: auto; min-height: 40px; font-size: 16px; }
 }
 .banner button { display: block; width: 100%; margin-top: 8px; }
 
+.extras { margin: 10px 0; }
+.extras > summary { border: 1px dashed var(--line); border-radius: 16px; min-height: 60px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; justify-content: center; list-style: none; position: relative; padding-right: 36px; }
+.extras > summary::-webkit-details-marker { display: none; }
+.extras > summary small { color: var(--muted); font-size: 14px; }
+.extras > summary::after { content: '+'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 26px; color: var(--acc); }
+.extras[open] > summary::after { content: '−'; }
 .preview { list-style: none; padding: 0; margin: 10px 0 0; font-size: 15px; }
 .preview li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
@@ -170,7 +176,7 @@ pre.log {
 .min-row { grid-column: 2 / 5; display: flex; align-items: center; gap: 8px; }
 .min-in { width: 80px; min-height: 40px; text-align: center; }
 .padd { display: flex; gap: 6px; margin-top: 10px; }
-.padd select { flex: 1; }
+.padd select { flex: 1; min-width: 0; }
 .form label { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 14px; }
 .form .chk { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 16px; margin: 14px 0; }
 .form .chk input { width: 26px; min-height: 26px; }

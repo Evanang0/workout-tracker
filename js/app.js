@@ -1,12 +1,12 @@
 import * as db from './db.js';
-import { seedProgram, seedSettings } from './seed.js';
+import { seedProgram, seedSettings, migrateProgram, addExtras } from './seed.js';
 import { suggest, lastEntry, hasData, parseNum, fmtNum, wLabel, zoneOf, r2 } from './progression.js';
 import { sessionLog, weekText, setsText, entryText } from './export.js';
 import { esc, today, addDays, weekStartOf, daysBetween, dow, isoDate, fmtDate, fmtTime, sortKey, mmss } from './util.js';
 import { rest, intervalSchedule, unlockAudio } from './timer.js';
 import { pending, upload, validUrl } from './sync.js';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.3.0';
 const WEIGHT_STEP = 0.5; // kg per tap on − / + (progression still uses each exercise's increment)
 const S = { program: null, settings: null, sessions: [], cur: null };
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -40,20 +40,6 @@ function flush() {
     saveT = null;
     return db.putSession(S.cur);
   }
-}
-
-/** Upgrades a program saved by an older version. Returns true if it changed. */
-function migrateProgram(p) {
-  let changed = false;
-  if (!p.schema || p.schema < 2) {
-    // v1.1: supersets removed – renumber "2a/2b" labels to plain 1..n
-    for (const w of p.workouts) {
-      if (w.items.some((it) => /[a-z]$/i.test(it.label))) w.items.forEach((it, k) => (it.label = String(k + 1)));
-    }
-    p.schema = 2;
-    changed = true;
-  }
-  return changed;
 }
 
 // ---------- boot ----------
@@ -143,10 +129,12 @@ function backupBanner() {
 
 function previewList(wid) {
   const w = wkById(wid);
+  const extras = w.items.filter((it) => it.extra && exById(it.ex));
   return w.items
     .map((it) => {
       const ex = exById(it.ex);
       if (!ex) return '';
+      if (it.extra) return it === extras[0] ? `<li><span class="muted">Optional: ${esc(extras.map((x) => exById(x.ex).name).join(', '))}</span></li>` : '';
       let right = '';
       if (ex.kind === 'strength') {
         const sg = suggest(ex, S.sessions, it.ex, null);
@@ -183,7 +171,7 @@ function home() {
 }
 
 function newEntry(item, ex, key) {
-  const base = { ex: item.ex, label: item.label, note: '' };
+  const base = { ex: item.ex, label: item.label, note: '', ...(item.extra ? { extra: true } : {}) };
   // Bike blocks record only the plan + done; the Apple Watch report covers HR/watts.
   if (ex.kind === 'bike') return { ...base, done: false, bike: { min: item.minutes ?? ex.minutes, watts: ex.watts } };
   if (ex.kind === 'intervals') return { ...base, done: false, reached: -1 };
@@ -229,6 +217,25 @@ ACT.discardactive = async (el) => {
 ACT.go = (el) => go(el.dataset.h);
 
 // ---------- logging ----------
+/** Cards in order; optional extras that follow each other share one closed section. */
+function entryCards(ses) {
+  let html = '';
+  for (let i = 0; i < ses.entries.length; i++) {
+    if (!ses.entries[i].extra) {
+      html += cardHTML(ses, i);
+      continue;
+    }
+    const from = i;
+    while (ses.entries[i + 1]?.extra) i++;
+    const run = ses.entries.slice(from, i + 1);
+    const names = run.map((e) => exById(e.ex)?.name).filter(Boolean).join(', ');
+    html += `<details class="extras" ${run.some((e) => hasData(exById(e.ex), e)) ? 'open' : ''}>
+      <summary><b>Optional extras</b><small>${esc(names)}</small></summary>
+      ${run.map((_, k) => cardHTML(ses, from + k)).join('')}</details>`;
+  }
+  return html;
+}
+
 function logView(id) {
   const ses = S.sessions.find((s) => s.id === id);
   if (!ses) return go('#/');
@@ -241,7 +248,7 @@ function logView(id) {
       <h1>${esc(sesName(ses))}</h1>
       <input type="date" data-f="date" value="${ses.date}" aria-label="Date">
     </header>
-    ${ses.entries.map((_, i) => cardHTML(ses, i)).join('')}
+    ${entryCards(ses)}
     <button class="primary big" data-act="finish">${editing ? 'Save changes' : 'Finish workout'}</button>
     <button class="danger wide" data-act="discard">${editing ? 'Delete session' : 'Discard workout'}</button>`;
 }
@@ -607,12 +614,13 @@ function itemTarget(it, ex) {
 
 function programView() {
   const opts = Object.entries(S.program.exercises)
+    .filter(([, ex]) => !ex.archived)
     .sort((a, b) => a[1].name.localeCompare(b[1].name))
     .map(([id, ex]) => `<option value="${id}">${esc(ex.name)}</option>`)
     .join('');
   view.innerHTML = `<header class="top"><h1>Program</h1></header>
     <p class="small muted">Tap an exercise to edit targets and increments.
-    The same exercise in several workouts shares one history.</p>
+    The same exercise in several workouts shares one history. "Optional" adds an extra you can skip.</p>
     ${S.program.workouts
       .map((w) => `<section class="card">
         <div class="card-h"><h2>${esc(w.name)}</h2>
@@ -624,7 +632,7 @@ function programView() {
             if (!ex) return '';
             return `<div class="pitem" data-w="${w.id}" data-k="${k}">
               <input class="lbl-in" data-pf="label" value="${esc(it.label)}" aria-label="Label">
-              <button class="link" data-act="go" data-h="#/ex/${it.ex}">${esc(ex.name)}<small>${esc(itemTarget(it, ex))}</small></button>
+              <button class="link" data-act="go" data-h="#/ex/${it.ex}">${esc(ex.name)}<small>${it.extra ? 'optional · ' : ''}${esc(itemTarget(it, ex))}</small></button>
               <button class="ghost sm" data-act="pup" aria-label="Move up">↑</button>
               <button class="ghost sm" data-act="pdel" aria-label="Remove">✕</button>
               ${ex.kind === 'bike' ? `<label class="min-row small muted">Minutes in this workout <input class="min-in" data-pf="minutes" inputmode="decimal" value="${fmtNum(it.minutes ?? ex.minutes)}"></label>` : ''}</div>`;
@@ -632,7 +640,7 @@ function programView() {
           .join('')}
         <div class="padd"><select data-w="${w.id}"><option value="">Add exercise…</option>${opts}
           <option value="__new">+ New strength exercise</option><option value="__newbike">+ New steady bike block</option></select>
-          <button data-act="padd" data-w="${w.id}">Add</button></div>
+          <button data-act="padd" data-w="${w.id}">Add</button><button data-act="padd" data-w="${w.id}" data-extra="1">Optional</button></div>
       </section>`)
       .join('')}
     <button class="wide" data-act="neww">+ New workout</button>`;
@@ -668,7 +676,6 @@ ACT.padd = (el) => {
   const w = wkById(el.dataset.w);
   const v = el.parentElement.querySelector('select').value;
   if (!v) return;
-  const label = String(w.items.length + 1);
   let id = v;
   if (v === '__new' || v === '__newbike') {
     id = `x${Date.now().toString(36)}`;
@@ -677,7 +684,12 @@ ACT.padd = (el) => {
         ? { name: 'New exercise', kind: 'strength', sets: 3, repMin: 8, repMax: 12, start: null, inc: 2.5, rest: 90, muscles: [] }
         : { name: 'Steady bike', kind: 'bike', minutes: 20, watts: 75 };
   }
-  w.items.push({ ex: id, label });
+  const item = { ex: id, label: '' };
+  if (el.dataset.extra) addExtras(w, [{ ...item, extra: true }], S.program);
+  else {
+    item.label = String(w.items.length + 1);
+    w.items.push(item);
+  }
   saveProgram();
   if (id !== v) go(`#/ex/${id}`);
   else programView();
@@ -845,6 +857,7 @@ async function importBackup(input) {
   const when = data.exportedAt ? fmtTime(data.exportedAt) : 'unknown date';
   if (!confirm(`Replace ALL data on this phone with the backup from ${when} (${data.sessions.length} sessions)?`)) return;
   const settings = { ...seedSettings(), ...(data.settings || {}), lastBackup: Date.now() };
+  migrateProgram(data.program);
   if (!settings.sync?.url) settings.sync = S.settings.sync; // older backups have no upload address
   await db.replaceAll({ program: data.program, settings }, data.sessions);
   S.program = data.program;
