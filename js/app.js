@@ -4,8 +4,9 @@ import { suggest, lastEntry, hasData, parseNum, fmtNum, wLabel, zoneOf, r2 } fro
 import { sessionLog, weekText, setsText, entryText } from './export.js';
 import { esc, today, addDays, weekStartOf, daysBetween, dow, md, sortKey, mmss } from './util.js';
 import { rest, intervalSchedule, unlockAudio } from './timer.js';
+import { pending, upload, validUrl } from './sync.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const WEIGHT_STEP = 0.5; // kg per tap on − / + (progression still uses each exercise's increment)
 const S = { program: null, settings: null, sessions: [], cur: null };
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -77,12 +78,17 @@ async function boot() {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) flush();
-    else if (routeName() === 'log') requestWake();
+    else {
+      if (routeName() === 'log') requestWake();
+      syncNow();
+    }
   });
+  window.addEventListener('online', () => syncNow());
   window.addEventListener('pagehide', flush);
   rest.render = renderRest;
   registerSW();
   route();
+  syncNow();
 }
 
 // ---------- routing ----------
@@ -415,6 +421,7 @@ ACT.finish = async () => {
   await db.putSession(s);
   rest.stop();
   go(`#/session/${s.id}`);
+  syncNow();
 };
 ACT.discard = async () => {
   const s = S.cur;
@@ -424,8 +431,13 @@ ACT.discard = async () => {
   await db.deleteSession(s.id);
   S.sessions = S.sessions.filter((x) => x !== s);
   S.cur = null;
+  if (s.status === 'done' && S.settings.sync.url) {
+    S.settings.sync.deleted.push(s.id);
+    await saveSettings();
+  }
   rest.stop();
   go('#/');
+  syncNow();
 };
 
 function onInput(ev) {
@@ -528,6 +540,7 @@ function sessionView(id) {
   view.innerHTML = `
     <header class="bar"><button class="back" data-act="go" data-h="#/history" aria-label="Back">‹</button><h1>${esc(sesName(s))}</h1></header>
     <pre class="log">${esc(txt)}</pre>
+    <p class="small muted syncline" data-ses="${s.id}">${esc(syncLine(s.id))}</p>
     <button class="primary big" data-act="copylog" data-id="${s.id}">Copy log</button>
     <div class="grid2">
       <button data-act="open" data-id="${s.id}">Edit</button>
@@ -756,13 +769,22 @@ async function settingsView() {
   view.innerHTML = `<header class="top"><h1>Settings</h1></header>
     <section class="card">
       <h2>Backup</h2>
-      <p class="small muted">All data lives only on this phone. Safari may delete it if the app goes unused for weeks,
+      <p class="small muted">This phone holds the only complete copy of your data. Safari may delete it if the app goes unused for weeks,
       so save a backup to Files / iCloud Drive regularly.</p>
       <p>Last backup: <b>${last ? new Date(last).toLocaleDateString() : 'never'}</b></p>
       <button class="primary big" data-act="backup">Export backup (JSON)</button>
       <button class="wide" data-act="importpick">Restore from backup…</button>
       <input type="file" id="importfile" accept="application/json,.json" hidden>
       <p class="small muted" id="persist"></p>
+    </section>
+    <section class="card form">
+      <h2>Google Sheet upload</h2>
+      <p class="small muted">Sends each finished workout to your own Google Sheet, where Claude can read it.
+      The address is private: don't share it.</p>
+      <label for="syncurl">Upload address</label>
+      <input id="syncurl" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(S.settings.sync.url)}" placeholder="https://script.google.com/macros/s/…/exec">
+      <p class="small syncline">${esc(syncLine())}</p>
+      <button class="wide" data-act="savesync">${S.settings.sync.url ? 'Save and send now' : 'Connect'}</button>
     </section>
     <section class="card form">
       <h2>Heart-rate zones (bpm, upper limits)</h2>
@@ -823,12 +845,14 @@ async function importBackup(input) {
   const when = data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'unknown date';
   if (!confirm(`Replace ALL data on this phone with the backup from ${when} (${data.sessions.length} sessions)?`)) return;
   const settings = { ...seedSettings(), ...(data.settings || {}), lastBackup: Date.now() };
+  if (!settings.sync?.url) settings.sync = S.settings.sync; // older backups have no upload address
   await db.replaceAll({ program: data.program, settings }, data.sessions);
   S.program = data.program;
   S.settings = settings;
   S.sessions = data.sessions;
   toast('Backup restored');
   go('#/');
+  syncNow();
 }
 ACT.savezones = () => {
   const vals = [0, 1, 2, 3].map((i) => parseNum(view.querySelector(`[name=z${i}]`).value));
@@ -842,6 +866,70 @@ ACT.resetprog = async () => {
   S.program = seedProgram();
   await saveProgram();
   toast('Program reset');
+};
+
+// ---------- upload to the user's Google Sheet ----------
+let syncing = false;
+let syncAgain = false;
+const waiting = () => pending(S.settings.sync, S.program, S.sessions, S.settings.zones);
+
+/** Status text, for one session (summary screen) or overall (Settings). */
+function syncLine(id) {
+  const sy = S.settings.sync;
+  if (!sy.url) return id ? '' : 'Off. Workouts stay on this phone only.';
+  if (syncing) return 'Sending to your Google Sheet…';
+  const list = waiting();
+  const open = id ? list.some((x) => x.p.id === id) : list.length || sy.deleted.length;
+  if (!open) return `✓ In your Google Sheet${!id && sy.lastOk ? ` (last sent ${new Date(sy.lastOk).toLocaleString()})` : ''}`;
+  return `Waiting to send${id ? '' : ` (${list.length + sy.deleted.length})`}. ${sy.error}`.trim();
+}
+function showSync() {
+  document.querySelectorAll('.syncline').forEach((el) => (el.textContent = syncLine(el.dataset.ses)));
+}
+/** Runs after finishing, on app start, on coming back to the app and when the phone is online again. */
+async function syncNow() {
+  const sy = S.settings.sync;
+  if (!sy.url) return;
+  if (syncing) {
+    syncAgain = true;
+    return;
+  }
+  if (!waiting().length && !sy.deleted.length) return showSync();
+  syncing = true;
+  showSync();
+  try {
+    await upload(sy, {
+      prog: S.program, sessions: S.sessions, zones: S.settings.zones,
+      save: () => {
+        sy.lastOk = Date.now();
+        return S.settings.sync === sy ? saveSettings() : undefined; // a restore may have replaced it meanwhile
+      },
+    });
+    sy.error = '';
+  } catch (err) {
+    sy.error = !navigator.onLine ? 'Offline: it goes out when you are back online.'
+      : err?.name === 'AbortError' ? 'Google took too long. It tries again next time.'
+        : err instanceof TypeError || err instanceof SyntaxError
+          ? 'Could not reach the Google script. Check the address and that access is set to "Anyone".'
+          : `Google script error: ${err.message}`;
+  }
+  syncing = false;
+  showSync();
+  if (syncAgain) {
+    syncAgain = false;
+    syncNow();
+  }
+}
+ACT.savesync = async () => {
+  const url = $('#syncurl').value.trim();
+  if (url && !validUrl(url)) return alert('That does not look right. The address starts with https://script.google.com/macros/s/ and ends with /exec');
+  const old = S.settings.sync;
+  // a new address is a new sheet: send everything again
+  if (url !== old.url) S.settings.sync = { ...seedSettings().sync, url };
+  await saveSettings();
+  settingsView();
+  if (url) syncNow();
+  else toast('Upload is off');
 };
 
 // ---------- toast + service worker ----------

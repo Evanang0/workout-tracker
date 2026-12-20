@@ -50,5 +50,7 @@ export function seedSettings() {
   return {
     zones: [128, 145, 158, 170], // upper bounds of Z1..Z4; Z5 above
     lastBackup: null,
+    // Google Sheet upload (js/sync.js). sent = fingerprint per uploaded session, deleted = removals still to send
+    sync: { url: '', sent: {}, deleted: [], lastOk: null, error: '' },
   };
 }

@@ -1,7 +1,8 @@
 # Workout Tracker (personal PWA)
 
 An offline workout logger for iPhone. It is plain HTML, CSS and JavaScript with no build step.
-All data is stored in IndexedDB on the phone. The hosting only serves the app files; your data never leaves the phone.
+All data is stored in IndexedDB on the phone. The hosting only serves the app files. Your data stays on the phone unless you switch on the
+Google Sheet upload in Settings, which sends finished workouts to a sheet in your own Google account.
 
 ## Files
 ```
@@ -14,6 +15,8 @@ js/db.js               IndexedDB wrapper
 js/seed.js             the starting Quad / Engine / Hinge (+ Combined) program
 js/progression.js      double progression, number parsing ("69,5"), HR zones
 js/export.js           "Copy log" and "Copy week" text
+js/sync.js             optional upload of finished workouts to your own Google Sheet
+google/                the Google script and its setup guide (SETUP.md)
 js/timer.js            rest timer, beeps, bike-interval schedule
 js/util.js             date helpers
 tests/logic.test.js    `npm test` (Node) – progression + export format
