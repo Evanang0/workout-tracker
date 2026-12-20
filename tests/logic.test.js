@@ -74,7 +74,7 @@ test('copy log compares with last time', () => {
     { ex: 'legext', label: '3a', sets: [{ w: 50, r: 10, done: false }] },
   ]);
   const txt = sessionLog(b, P, [a, b], zones);
-  assert.match(txt, /^2026-12-02 Wed – Quad \(60 min\)/);
+  assert.match(txt, /^02\.12\.2026 Wed – Quad \(60 min\)/);
   assert.match(txt, /Leg curl 55 kg 12\/12\/12 \(last: 51 kg 12\/12\/12\) – note: wrists gave out/);
   assert.match(txt, /Zone 2 bike 25 min 75 W HR 133 \(Z2\)\n/); // old-format entry; no "last:" for bike
   assert.match(txt, /Leg extension: skipped/);
@@ -92,7 +92,7 @@ test('week summary counts hard sets and lists bike blocks', () => {
     { ex: 'latpd', label: '4', ...sets(64, 12, 11) },
   ]);
   const txt = weekText(P, [a, b, c], weekStartOf('2026-12-02'), zones);
-  assert.match(txt, /^Week 2026-11-30 to 2026-12-06: 2 sessions \(Mon Quad, Wed Engine\)/);
+  assert.match(txt, /^Week 30\.11\.2026 to 06\.12\.2026: 2 sessions \(Mon Quad, Wed Engine\)/);
   assert.match(txt, /Hard sets: quads 3, glutes 3, back 2/);
   assert.match(txt, /Top of range: Leg press 92 kg 10\/10\/10/);
   assert.match(txt, /Bike: Mon Zone 2 bike 25 min 75 W; Wed Bike intervals 4×4 min @ 115 W/);

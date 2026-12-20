@@ -2,11 +2,11 @@ import * as db from './db.js';
 import { seedProgram, seedSettings } from './seed.js';
 import { suggest, lastEntry, hasData, parseNum, fmtNum, wLabel, zoneOf, r2 } from './progression.js';
 import { sessionLog, weekText, setsText, entryText } from './export.js';
-import { esc, today, addDays, weekStartOf, daysBetween, dow, md, sortKey, mmss } from './util.js';
+import { esc, today, addDays, weekStartOf, daysBetween, dow, isoDate, fmtDate, fmtTime, sortKey, mmss } from './util.js';
 import { rest, intervalSchedule, unlockAudio } from './timer.js';
 import { pending, upload, validUrl } from './sync.js';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const WEIGHT_STEP = 0.5; // kg per tap on − / + (progression still uses each exercise's increment)
 const S = { program: null, settings: null, sessions: [], cur: null };
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -120,7 +120,7 @@ function nextUp() {
   if (!lastRot) return { id: rot[0], why: 'Start of rotation' };
   let id = rot[(rot.indexOf(lastRot.workoutId) + 1) % rot.length];
   const last = done[0];
-  let why = `After ${sesName(lastRot)} on ${dow(lastRot.date)} ${md(lastRot.date)}`;
+  let why = `After ${sesName(lastRot)} on ${dow(lastRot.date)} ${fmtDate(lastRot.date)}`;
   if (daysBetween(last.date, today()) <= 1 && conflicts(last.workoutId, id)) {
     const alt = rot.find((w) => !conflicts(last.workoutId, w) && w !== last.workoutId);
     if (alt) {
@@ -164,9 +164,9 @@ function home() {
   const nx = nextUp();
   const rotNames = S.program.rotation.map((id) => wkById(id)?.name).filter(Boolean).join(' → ');
   view.innerHTML = `
-    <header class="top"><h1>Workouts</h1><span class="muted">${dow(today())} ${today()}</span></header>
+    <header class="top"><h1>Workouts</h1><span class="muted">${dow(today())} ${fmtDate(today())}</span></header>
     ${backupBanner()}
-    ${active ? `<section class="card hi"><div class="card-h"><div class="sp"><div class="muted small">In progress</div><h2>${esc(sesName(active))} · ${active.date}</h2></div>
+    ${active ? `<section class="card hi"><div class="card-h"><div class="sp"><div class="muted small">In progress</div><h2>${esc(sesName(active))} · ${fmtDate(active.date)}</h2></div>
       <button class="xbtn" data-act="discardactive" data-id="${active.id}" aria-label="Discard workout">✕</button></div>
       <button class="primary big" data-act="open" data-id="${active.id}">Resume workout</button></section>` : ''}
     ${nx.id ? `<section class="card">
@@ -267,7 +267,7 @@ function cardHTML(ses, i) {
       hold: `= ${w} – beat last time's reps`,
       new: sg.weight == null ? 'First time – enter a start weight' : `Start at ${w}`,
     }[sg.decision];
-    const lastTxt = sg.last ? `Last ${dow(sg.last.session.date)} ${md(sg.last.session.date)}: ${setsText(ex, sg.last.entry)}` : 'No history yet';
+    const lastTxt = sg.last ? `Last ${dow(sg.last.session.date)} ${fmtDate(sg.last.session.date)}: ${setsText(ex, sg.last.entry)}` : 'No history yet';
     return `<article class="card ex" data-i="${i}">${head}
       <div class="meta"><span>${ex.sets}×${repRange(ex)}${ex.perSide ? ' per leg' : ''}</span><span>rest ${ex.rest}s</span></div>
       <div class="sug ${sg.decision}">${esc(sugTxt)}</div>
@@ -560,7 +560,7 @@ function history() {
       .map((s) => {
         const sets = s.entries.reduce((a, e) => a + (e.sets ? e.sets.filter((x) => x.done).length : 0), 0);
         return `<button class="row" data-act="go" data-h="#/session/${s.id}">
-          <span><b>${esc(sesName(s))}</b><br><span class="small muted">${dow(s.date)} ${s.date}</span></span>
+          <span><b>${esc(sesName(s))}</b><br><span class="small muted">${dow(s.date)} ${fmtDate(s.date)}</span></span>
           <span class="small muted">${sets} sets ›</span></button>`;
       })
       .join('')}`;
@@ -572,7 +572,7 @@ function weekView(start) {
   view.innerHTML = `<header class="top"><h1>Week</h1></header>
     <div class="weeknav">
       <button data-act="go" data-h="#/week/${addDays(start, -7)}" aria-label="Previous week">‹</button>
-      <span>${md(start)} – ${md(addDays(start, 6))}</span>
+      <span>${fmtDate(start).slice(0, 6)} – ${fmtDate(addDays(start, 6))}</span>
       <button data-act="go" data-h="#/week/${addDays(start, 7)}" aria-label="Next week">›</button>
     </div>
     <pre class="log">${esc(txt)}</pre>
@@ -739,7 +739,7 @@ function exerciseView(id) {
       ${usedIn.length ? '' : `<button class="danger wide" data-act="delex" data-id="${id}">Delete exercise</button>`}
     </form>
     <h2 class="pad">Recent</h2>
-    ${hist.length ? `<pre class="log">${esc(hist.map(({ s, e }) => `${s.date}  ${entryText(ex, e, S.settings.zones)}`).join('\n'))}</pre>` : '<p class="muted">No history yet.</p>'}`;
+    ${hist.length ? `<pre class="log">${esc(hist.map(({ s, e }) => `${fmtDate(s.date)}  ${entryText(ex, e, S.settings.zones)}`).join('\n'))}</pre>` : '<p class="muted">No history yet.</p>'}`;
 }
 ACT.saveex = (el) => {
   const ex = exById(el.dataset.id);
@@ -771,7 +771,7 @@ async function settingsView() {
       <h2>Backup</h2>
       <p class="small muted">This phone holds the only complete copy of your data. Safari may delete it if the app goes unused for weeks,
       so save a backup to Files / iCloud Drive regularly.</p>
-      <p>Last backup: <b>${last ? new Date(last).toLocaleDateString() : 'never'}</b></p>
+      <p>Last backup: <b>${last ? fmtDate(isoDate(new Date(last))) : 'never'}</b></p>
       <button class="primary big" data-act="backup">Export backup (JSON)</button>
       <button class="wide" data-act="importpick">Restore from backup…</button>
       <input type="file" id="importfile" accept="application/json,.json" hidden>
@@ -807,7 +807,7 @@ async function settingsView() {
 ACT.backup = async () => {
   await flush();
   const data = { app: 'workout-tracker', format: 1, exportedAt: new Date().toISOString(), program: S.program, settings: S.settings, sessions: S.sessions };
-  const name = `workout-backup-${today()}.json`;
+  const name = `workout-backup-${fmtDate(today())}.json`;
   const file = new File([JSON.stringify(data, null, 1)], name, { type: 'application/json' });
   try {
     if (navigator.canShare?.({ files: [file] })) {
@@ -842,7 +842,7 @@ async function importBackup(input) {
     return alert('That file is not valid JSON.');
   }
   if (!data?.program?.exercises || !Array.isArray(data.sessions)) return alert('That file is not a workout backup.');
-  const when = data.exportedAt ? new Date(data.exportedAt).toLocaleString() : 'unknown date';
+  const when = data.exportedAt ? fmtTime(data.exportedAt) : 'unknown date';
   if (!confirm(`Replace ALL data on this phone with the backup from ${when} (${data.sessions.length} sessions)?`)) return;
   const settings = { ...seedSettings(), ...(data.settings || {}), lastBackup: Date.now() };
   if (!settings.sync?.url) settings.sync = S.settings.sync; // older backups have no upload address
@@ -880,7 +880,7 @@ function syncLine(id) {
   if (syncing) return 'Sending to your Google Sheet…';
   const list = waiting();
   const open = id ? list.some((x) => x.p.id === id) : list.length || sy.deleted.length;
-  if (!open) return `✓ In your Google Sheet${!id && sy.lastOk ? ` (last sent ${new Date(sy.lastOk).toLocaleString()})` : ''}`;
+  if (!open) return `✓ In your Google Sheet${!id && sy.lastOk ? ` (last sent ${fmtTime(sy.lastOk)})` : ''}`;
   return `Waiting to send${id ? '' : ` (${list.length + sy.deleted.length})`}. ${sy.error}`.trim();
 }
 function showSync() {

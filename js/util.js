@@ -24,7 +24,12 @@ export function weekStartOf(s) {
 export const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const dow = (s) => DOW[parseDate(s).getDay()];
-export const md = (s) => s.slice(5); // "12-02"
+// Dates are stored as YYYY-MM-DD (sorts correctly, also in the Google Sheet) and only shown as DD.MM.YYYY.
+export const fmtDate = (s) => s.split('-').reverse().join('.');
+export const fmtTime = (ms) => {
+  const d = new Date(ms);
+  return `${fmtDate(isoDate(d))}, ${z(d.getHours())}:${z(d.getMinutes())}`;
+};
 
 /** Chronological sort key for sessions (date first, then start time). */
 export const sortKey = (s) => `${s.date}|${String(s.startedAt).padStart(15, '0')}`;

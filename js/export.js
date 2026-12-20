@@ -1,6 +1,6 @@
 // Plain-text summaries for pasting into a chat with the AI coach.
 import { doneSets, evaluate, lastEntry, fmtNum, wLabel, zoneOf } from './progression.js';
-import { addDays, dow, sortKey } from './util.js';
+import { addDays, dow, fmtDate, sortKey } from './util.js';
 
 export function setsText(ex, e) {
   const sets = doneSets(e);
@@ -40,7 +40,7 @@ const workoutName = (prog, s) => prog.workouts.find((w) => w.id === s.workoutId)
 export function sessionLog(ses, prog, sessions, zones) {
   const key = sortKey(ses);
   const mins = ses.finishedAt ? Math.round((ses.finishedAt - ses.startedAt) / 60000) : null;
-  const L = [`${ses.date} ${dow(ses.date)} – ${workoutName(prog, ses)}${mins && mins < 300 ? ` (${mins} min)` : ''}`];
+  const L = [`${fmtDate(ses.date)} ${dow(ses.date)} – ${workoutName(prog, ses)}${mins && mins < 300 ? ` (${mins} min)` : ''}`];
   const next = [];
   for (const e of ses.entries) {
     const ex = prog.exercises[e.ex];
@@ -72,7 +72,7 @@ export function weekText(prog, sessions, start, zones) {
   const wk = done.filter((s) => s.date >= start && s.date <= end);
   const L = [];
   L.push(
-    `Week ${start} to ${end}: ${wk.length} session${wk.length === 1 ? '' : 's'}` +
+    `Week ${fmtDate(start)} to ${fmtDate(end)}: ${wk.length} session${wk.length === 1 ? '' : 's'}` +
       (wk.length ? ` (${wk.map((s) => `${dow(s.date)} ${workoutName(prog, s)}`).join(', ')})` : '')
   );
 

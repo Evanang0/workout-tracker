@@ -80,7 +80,7 @@ test('uploads once, resends only changes, never duplicates, removes deleted', as
   const opts = { prog, sessions, zones, save: async () => {}, fetchFn: g.fetchFn };
   await upload(sync, opts);
   assert.deepEqual(g.rows('Sessions').map((r) => r[0]), ['b', 'a'], 'newest first');
-  assert.match(g.rows('Sessions')[0][6], /^2026-12-20 Sun – Quad \(60 min\)\nLeg curl 55\.5 kg 12\/12\/12 \(last: /);
+  assert.match(g.rows('Sessions')[0][6], /^20\.12\.2026 Sun – Quad \(60 min\)\nLeg curl 55\.5 kg 12\/12\/12 \(last: /);
   assert.equal(g.rows('Sets').length, 8); // 3 sets + bike, twice; unticked sets are left out
   assert.deepEqual(g.rows('Sets').find((r) => r[0] === 'b').slice(3), ['Leg curl', 1, 55.5, 12, '55.5 kg 12/12/12', '=bad formula']);
 
