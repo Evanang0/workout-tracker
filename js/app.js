@@ -6,7 +6,7 @@ import { esc, today, addDays, weekStartOf, daysBetween, dow, md, sortKey, mmss }
 import { rest, intervalSchedule, unlockAudio } from './timer.js';
 import { pending, upload, validUrl } from './sync.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const WEIGHT_STEP = 0.5; // kg per tap on − / + (progression still uses each exercise's increment)
 const S = { program: null, settings: null, sessions: [], cur: null };
 const $ = (sel, el = document) => el.querySelector(sel);

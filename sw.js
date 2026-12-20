@@ -2,7 +2,7 @@
 // otherwise the phone keeps serving the old copy.
 // Cache names carry this app's prefix: Raven's app lives on the same website and must keep its own cache.
 const PREFIX = 'evan-';
-const VERSION = `${PREFIX}v4`;
+const VERSION = `${PREFIX}v5`;
 const isMine = (k) => k.startsWith(PREFIX) || /^v\d+$/.test(k); // /^v\d+$/ = names used before the prefix existed
 const ASSETS = [
   './',

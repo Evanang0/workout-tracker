@@ -21,11 +21,14 @@ html, body {
   font: 17px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
+/* iOS home-screen apps: on pages shorter than the screen the viewport is too short by the status bar,
+   which pushes the fixed bottom bars up. Filling the whole screen keeps them at the bottom. */
+html { min-height: calc(100% + env(safe-area-inset-top)); }
 body { padding-top: env(safe-area-inset-top); overscroll-behavior-y: none; }
 #view {
   max-width: 640px;
   margin: 0 auto;
-  padding: 10px 12px calc(110px + env(safe-area-inset-bottom));
+  padding: 18px 12px calc(110px + env(safe-area-inset-bottom)); /* top: clear of the blur iOS puts under the status bar */
 }
 [hidden] { display: none !important; }
 h1 { font-size: 28px; margin: 0; }
