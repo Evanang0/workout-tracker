@@ -27,11 +27,16 @@ Check: open the URL in a browser. It should say "Workout upload is running."
 From then on every finished workout is sent automatically. Without internet it waits and goes out the next
 time the app is open and online. Editing or deleting a workout updates the sheet too.
 
+## 4. Optional: Apple Watch heart rate (Health Auto Export, Premium)
+In Health Auto Export create an automation: destination **REST API**, format **JSON**, URL = the same `/exec` address.
+Data type **Workouts**, **Include Workout Metrics on**, time grouping **Minutes**, **Include Route Data off**, version **v2**,
+date range **Default**. The workouts appear in the tab `Watch`, one row each, with the average heart rate per minute.
+
 ## Good to know
 - **The address is the key.** Whoever has it can add, change or delete workouts in this sheet (but not read them).
   Never commit it or post it. If it leaks: **Deploy → Manage deployments → Archive**, then make a new deployment.
 - App backups contain the address too, so keep them private.
 - The sheet is a copy for Claude. The app never reads it back: for restoring, use the JSON backup.
-- Don't edit the `Sessions` and `Sets` tabs by hand. Use other tabs for your own notes.
+- Don't edit the `Sessions`, `Sets` and `Watch` tabs by hand. Use other tabs for your own notes.
 - If Code.gs changes later: paste the new version, then **Deploy → Manage deployments → pencil → Version: New version → Deploy**.
   This keeps the same address.

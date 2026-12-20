@@ -48,13 +48,15 @@ function fakeGoogle() {
   const env = {
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: (s) => ({ s, setMimeType() { return this; } }) },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheetByName: (n) => tabs[n]?.api || null, insertSheet: tab }) },
+    Utilities: { formatDate: (d, tz, f) => { assert.equal(f, 'yyyy-MM-dd HH:mm'); return d.toLocaleString('sv-SE', { timeZone: tz }).slice(0, 16); } },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSpreadsheetTimeZone: () => 'Europe/Berlin', getSheetByName: (n) => tabs[n]?.api || null, insertSheet: tab }) },
   };
   vm.createContext(env);
   vm.runInContext(fs.readFileSync(new URL('../google/Code.gs', import.meta.url), 'utf8'), env);
   const calls = [];
   return {
     calls,
+    post: (o) => JSON.parse(env.doPost({ postData: { contents: JSON.stringify(o) } }).s),
     fetchFn: async (_, o) => { calls.push(JSON.parse(o.body)); return { json: async () => JSON.parse(env.doPost({ postData: { contents: o.body } }).s) }; },
     rows: (n) => Array.from(tabs[n]?.rows || [], (r) => [...r]).slice(1).filter((r) => r.length),
   };
@@ -77,8 +79,8 @@ test('uploads once, resends only changes, never duplicates, removes deleted', as
   const sessions = [ses('b', '2026-12-20', [12, 12, 12], '=bad formula'), ses('a', '2026-12-18')];
   const opts = { prog, sessions, zones, save: async () => {}, fetchFn: g.fetchFn };
   await upload(sync, opts);
-  assert.deepEqual(g.rows('Sessions').map((r) => r[0]), ['a', 'b'], 'sorted by date');
-  assert.match(g.rows('Sessions')[1][6], /^2026-12-20 Sun – Quad \(60 min\)\nLeg curl 55\.5 kg 12\/12\/12 \(last: /);
+  assert.deepEqual(g.rows('Sessions').map((r) => r[0]), ['b', 'a'], 'newest first');
+  assert.match(g.rows('Sessions')[0][6], /^2026-12-20 Sun – Quad \(60 min\)\nLeg curl 55\.5 kg 12\/12\/12 \(last: /);
   assert.equal(g.rows('Sets').length, 8); // 3 sets + bike, twice; unticked sets are left out
   assert.deepEqual(g.rows('Sets').find((r) => r[0] === 'b').slice(3), ['Leg curl', 1, 55.5, 12, '55.5 kg 12/12/12', '=bad formula']);
 
@@ -116,4 +118,29 @@ test('active sessions are not sent; large history goes in batches', async () => 
   assert.equal(g.calls.length, 3);
   assert.equal(g.rows('Sessions').length, 90);
   assert.ok(!g.rows('Sessions').some((r) => r[0] === 'live'));
+});
+
+test('Apple Watch workouts from Health Auto Export', async () => {
+  const g = fakeGoogle();
+  const ride = (id, day, z) => {
+    const at = (min, sec) => (z ? `2026-12-${day}T05:${min}:${sec}.000Z` : `2026-12-${day} 06:${min}:${sec} +0100`);
+    return {
+      id, name: 'Indoor Cycling', start: at('17', '12'), end: at('20', '12'), duration: 180,
+      avgHeartRate: { qty: 127.6, units: 'count/min' }, maxHeartRate: { qty: 163, units: 'count/min' },
+      activeEnergyBurned: { qty: 418.4, units: 'kJ' },
+      heartRateData: [['17', 91.1], ['18', 93.9], ['19', 101.2], ['20', 102]].map(([m, Avg]) => ({ date: at(m, '00'), Avg, Min: 1, Max: 200 })),
+      heartRateRecovery: [{ date: at('20', '30'), Avg: 120 }, { date: at('21', '10'), Avg: 108 }, { date: at('21', '20'), Avg: 99 }],
+    };
+  };
+  assert.deepEqual(g.post({ data: { workouts: [ride('old', '01'), ride('new', '03', true)] } }), { ok: true, saved: 2 });
+  assert.deepEqual(g.rows('Watch'), [
+    ['new', '2026-12-03', 'Indoor Cycling', '2026-12-03 06:17', '2026-12-03 06:20', 3, 128, 163, 108, 100, '0:91 1:94 2:101 3:102'],
+    ['old', '2026-12-01', 'Indoor Cycling', '2026-12-01 06:17', '2026-12-01 06:20', 3, 128, 163, 108, 100, '0:91 1:94 2:101 3:102'],
+  ]);
+  g.post({ data: { workouts: [ride('old', '01')] } });
+  assert.equal(g.rows('Watch').length, 2, 'sent twice, stored once');
+  // a workout without heart rate still gets a row; other data is refused
+  assert.equal(g.post({ data: { workouts: [{ id: 'x', name: 'Yoga', start: '2026-12-04 08:00:00 +0100', end: '2026-12-04 08:30:00 +0100' }] } }).saved, 1);
+  assert.deepEqual(g.rows('Watch')[0].slice(5), [30, '', '', '', '', '']);
+  assert.equal(g.post({ data: { metrics: [] } }).ok, false);
 });
